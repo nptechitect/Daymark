@@ -1,0 +1,296 @@
+using System.Diagnostics;
+using System.Text;
+
+namespace DailyLogger;
+
+internal sealed class TrayApplication : ApplicationContext
+{
+    private readonly WorkStore store = new();
+    private readonly ReportSettings settings = new();
+    private string? openReportPeriod;
+    private readonly NotifyIcon tray;
+    private readonly System.Windows.Forms.Timer timer = new() { Interval = 500 };
+    private readonly Stopwatch elapsed = new();
+    private TimeSpan restoredElapsed;
+    private TimeSpan TotalElapsed => restoredElapsed + elapsed.Elapsed;
+    private DateTimeOffset lastCheckpoint = DateTimeOffset.Now;
+    private readonly ToolStripMenuItem status = new("Ready to focus") { Enabled = false };
+    private readonly ToolStripMenuItem start = new("Start focus session");
+    private readonly ToolStripMenuItem pause = new("Pause") { Enabled = false };
+    private readonly ToolStripMenuItem stop = new("Stop session") { Enabled = false };
+    private string? task;
+    private DateTimeOffset startedAt;
+    private bool isBreak;
+    private int completedCount;
+    private TimeSpan duration = TimeSpan.FromMinutes(25);
+    private Form? reportWindow;
+
+    public TrayApplication()
+    {
+        var menu = new ContextMenuStrip();
+        menu.Items.AddRange([status, new ToolStripSeparator(), start, pause, stop, new ToolStripSeparator()]);
+        var reports = new ToolStripMenuItem("Reports");
+        foreach (var period in new[] { "Today", "This week", "Previous week", "This month" })
+            reports.DropDownItems.Add(period, null, (_, _) => ShowReport(period));
+        menu.Items.Add(reports);
+        var weekStart = new ToolStripMenuItem("Week starts on");
+        foreach (var day in Enum.GetValues<DayOfWeek>())
+        {
+            var item = new ToolStripMenuItem(day.ToString()) { Checked = day == settings.WeekStartsOn };
+            item.Click += (_, _) =>
+            {
+                try
+                {
+                    settings.SetWeekStart(day);
+                    foreach (ToolStripMenuItem choice in weekStart.DropDownItems)
+                        choice.Checked = choice == item;
+                    if (reportWindow is { IsDisposed: false } && openReportPeriod is not null)
+                        ShowReport(openReportPeriod);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    MessageBox.Show($"Could not save report settings. The previous day is still selected.\n\n{ex.Message}", "DailyLogger");
+                }
+            };
+            weekStart.DropDownItems.Add(item);
+        }
+        menu.Items.Add(weekStart);
+        menu.Items.Add("Exit", null, (_, _) => ExitThread());
+        tray = new NotifyIcon
+        {
+            Icon = SystemIcons.Application, Text = "DailyLogger", ContextMenuStrip = menu, Visible = true
+        };
+        start.Click += (_, _) => StartFocus();
+        pause.Click += (_, _) => TogglePause();
+        stop.Click += (_, _) => StopSession();
+        tray.DoubleClick += (_, _) => ShowReport("Today");
+        timer.Tick += (_, _) => Tick();
+        if (store.LoadError is null && store.Active is { } saved)
+        {
+            task = saved.Task;
+            startedAt = saved.StartedAt;
+            restoredElapsed = TimeSpan.FromSeconds(saved.ElapsedSeconds);
+            duration = TimeSpan.FromSeconds(saved.DurationSeconds);
+            isBreak = saved.IsBreak;
+            completedCount = saved.CompletedCount;
+        }
+        UpdateControls();
+        timer.Start();
+        if (store.LoadError is not null) MessageBox.Show(store.LoadError, "DailyLogger storage error");
+        if (settings.LoadError is not null) MessageBox.Show(settings.LoadError, "DailyLogger settings error");
+        tray.ShowBalloonTip(5000, "DailyLogger", task is not null || isBreak
+            ? "Your session was restored paused. Choose Resume from the tray menu to continue."
+            : "Right-click the tray icon to start a focus session. Double-click for today's report.", ToolTipIcon.Info);
+    }
+
+    private void StartFocus()
+    {
+        if (task is not null) return;
+        using var dialog = new Form
+        {
+            Text = "What are you working on?", ClientSize = new Size(440, 140),
+            StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false, MinimizeBox = false
+        };
+        var label = new Label { Text = "Task for the next 25 minutes:", Left = 16, Top = 16, AutoSize = true };
+        var input = new ComboBox
+        {
+            Left = 16, Top = 44, Width = 408, MaxLength = 250, DropDownStyle = ComboBoxStyle.DropDown,
+            MaxDropDownItems = 10, AutoCompleteMode = AutoCompleteMode.SuggestAppend,
+            AutoCompleteSource = AutoCompleteSource.ListItems
+        };
+        input.Items.AddRange(store.RecentTasks.Take(10).Cast<object>().ToArray());
+        var accept = new Button { Text = "Start focus", Left = 224, Top = 90, Width = 100, Enabled = false, DialogResult = DialogResult.OK };
+        var cancel = new Button { Text = "Cancel", Left = 334, Top = 90, Width = 90, DialogResult = DialogResult.Cancel };
+        input.TextChanged += (_, _) => accept.Enabled = !string.IsNullOrWhiteSpace(input.Text);
+        dialog.Controls.AddRange([label, input, accept, cancel]);
+        dialog.AcceptButton = accept;
+        dialog.CancelButton = cancel;
+        dialog.Shown += (_, _) => input.Focus();
+        if (dialog.ShowDialog() != DialogResult.OK) return;
+        var entered = input.Text.Trim();
+        task = store.RecentTasks.FirstOrDefault(t => string.Equals(t, entered, StringComparison.OrdinalIgnoreCase)) ?? entered;
+        startedAt = DateTimeOffset.Now;
+        isBreak = false;
+        duration = TimeSpan.FromMinutes(25);
+        restoredElapsed = TimeSpan.Zero;
+        elapsed.Restart();
+        PersistProgress();
+        UpdateControls();
+    }
+
+    private void TogglePause()
+    {
+        if (elapsed.IsRunning) elapsed.Stop();
+        else elapsed.Start();
+        PersistProgress();
+        UpdateControls();
+    }
+
+    private bool PersistProgress()
+    {
+        try
+        {
+            store.SaveProgress(task is not null || isBreak
+                ? new ActiveSession(task, startedAt, Math.Min(TotalElapsed.TotalSeconds, duration.TotalSeconds),
+                    duration.TotalSeconds, isBreak, completedCount)
+                : null);
+            lastCheckpoint = DateTimeOffset.Now;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            elapsed.Stop();
+            UpdateControls();
+            MessageBox.Show($"Could not preserve your session. It remains paused. Resume to retry; the app will not exit until it can save.\n\n{ex.Message}", "DailyLogger", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
+        }
+    }
+
+    private bool SaveFocus(bool completed)
+    {
+        if (task is null) return true;
+        elapsed.Stop();
+        try
+        {
+            store.Add(new WorkSession(task, startedAt, DateTimeOffset.Now,
+                Math.Min(TotalElapsed.TotalSeconds, duration.TotalSeconds), completed));
+            task = null;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show($"Your session could not be saved. It remains paused; use Stop session to retry.\n\n{ex.Message}", "DailyLogger", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            UpdateControls();
+            return false;
+        }
+    }
+
+    private void StopSession()
+    {
+        if (!isBreak && !SaveFocus(false)) return;
+        if (isBreak)
+        {
+            try { store.SaveProgress(null); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                elapsed.Stop();
+                MessageBox.Show($"Could not stop the break. Retry Stop session.\n\n{ex.Message}", "DailyLogger");
+                return;
+            }
+        }
+        Reset();
+    }
+
+    private void Reset()
+    {
+        elapsed.Reset();
+        restoredElapsed = TimeSpan.Zero;
+        isBreak = false;
+        task = null;
+        UpdateControls();
+    }
+
+    private void Tick()
+    {
+        if (elapsed.IsRunning && TotalElapsed >= duration)
+        {
+            if (isBreak)
+            {
+                StopSession();
+                if (isBreak) return;
+                tray.ShowBalloonTip(10000, "Break finished", "Start a focus session from the tray menu to choose your next task.", ToolTipIcon.Info);
+            }
+            else if (SaveFocus(true))
+            {
+                completedCount++;
+                isBreak = true;
+                duration = TimeSpan.FromMinutes(completedCount % 4 == 0 ? 15 : 5);
+                restoredElapsed = TimeSpan.Zero;
+                elapsed.Restart();
+                PersistProgress();
+                tray.ShowBalloonTip(10000, "Focus complete", $"Work saved. Take a {duration.TotalMinutes:0}-minute break.", ToolTipIcon.Info);
+            }
+        }
+        if (elapsed.IsRunning && DateTimeOffset.Now - lastCheckpoint >= TimeSpan.FromSeconds(10))
+            PersistProgress();
+        UpdateControls();
+    }
+
+    private void UpdateControls()
+    {
+        var active = task is not null || isBreak;
+        start.Enabled = task is null;
+        pause.Enabled = stop.Enabled = active;
+        pause.Text = elapsed.IsRunning ? "Pause" : "Resume";
+        var remaining = duration - TotalElapsed;
+        if (remaining < TimeSpan.Zero) remaining = TimeSpan.Zero;
+        var text = active
+            ? $"{(isBreak ? "Break" : "Focus")} {remaining:mm\\:ss}{(elapsed.IsRunning ? "" : " (paused)")}"
+            : "Ready to focus";
+        status.Text = task is null ? text : $"{text} — {task}";
+        if (elapsed.IsRunning)
+        {
+            var suffix = $" — {remaining:mm\\:ss}";
+            var title = isBreak ? "Break" : task ?? "DailyLogger";
+            // Keep the tooltip within the native tray limit, preserving the countdown.
+            var titleLimit = 63 - suffix.Length;
+            if (title.Length > titleLimit)
+                title = title[..(titleLimit - 1)] + "…";
+            tray.Text = title + suffix;
+        }
+        else
+        {
+            tray.Text = "DailyLogger";
+        }
+    }
+
+    private void ShowReport(string period)
+    {
+        reportWindow?.Close();
+        openReportPeriod = period;
+        var today = DateTime.Today;
+        var from = period switch
+        {
+            "This week" => settings.StartOfWeek(today),
+            "Previous week" => settings.StartOfWeek(today).AddDays(-7),
+            "This month" => new DateTime(today.Year, today.Month, 1),
+            _ => today
+        };
+        var until = period switch
+        {
+            "This week" or "Previous week" => from.AddDays(7),
+            "This month" => from.AddMonths(1),
+            _ => from.AddDays(1)
+        };
+        var sessions = store.Sessions.Where(s => s.StartedAt.LocalDateTime >= from && s.StartedAt.LocalDateTime < until).ToList();
+        var text = new StringBuilder($"{period} • {from:d} – {until.AddDays(-1):d}\r\n\r\n");
+        text.AppendLine($"Focused time: {sessions.Sum(s => s.FocusSeconds) / 60:0.0} minutes");
+        text.AppendLine($"Completed pomodoros: {sessions.Count(s => s.Completed)}\r\n");
+        foreach (var group in sessions.GroupBy(s => s.Task, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Sum(s => s.FocusSeconds)))
+            text.AppendLine($"{group.Key}: {group.Sum(s => s.FocusSeconds) / 60:0.0} min ({group.Count()} sessions)");
+        text.AppendLine("\r\nSESSION HISTORY\r\n");
+        foreach (var session in sessions.OrderByDescending(s => s.StartedAt))
+        {
+            var timestamp = session.StartedAt.LocalDateTime.ToString(period == "Today" ? "t" : "g");
+            text.AppendLine($"{timestamp} • {session.Task} • {session.FocusSeconds / 60:0.0} min • {(session.Completed ? "completed" : "partial")}");
+        }
+        if (sessions.Count == 0) text.AppendLine("No work recorded for this period.");
+        text.AppendLine($"\r\nSessions are grouped by their local start date. Weeks start {settings.WeekStartsOn}.");
+        reportWindow = new Form { Text = $"DailyLogger — {period}", ClientSize = new Size(740, 520), StartPosition = FormStartPosition.CenterScreen };
+        reportWindow.Controls.Add(new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both, WordWrap = false, Text = text.ToString() });
+        reportWindow.Show();
+    }
+
+    protected override void ExitThreadCore()
+    {
+        elapsed.Stop();
+        if ((task is not null || isBreak) && !PersistProgress()) return;
+        timer.Stop();
+        timer.Dispose();
+        tray.Visible = false;
+        tray.Dispose();
+        reportWindow?.Dispose();
+        base.ExitThreadCore();
+    }
+}
