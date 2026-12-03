@@ -18,7 +18,7 @@ Look in the Windows tray overflow menu if the icon is hidden. Right-click for co
 - Custom multi-resolution focus-clock icon for the tray, windows, and executable. Rebuild it with `powershell -File Assets/Generate-Icon.ps1`.
 - Editable task dropdown before each 25-minute focus session, with the 10 most recently used names (case-insensitive matching preserves consistent naming).
 - Pause/resume and stop (partial work is saved).
-- Optional accomplishment blurb when a focus session finishes or is stopped (up to 1,000 characters). Choose **Save session** to keep it or **Skip blurb** to save just the time; closing the prompt also skips the blurb. Summaries appear beneath each session in all reports and are saved locally with history. Older sessions remain unchanged. Time spent writing the blurb does not count as focus or break time.
+- Optional accomplishment blurb when a focus session finishes or is stopped (up to 1,000 characters). Choose **Save session** to keep it or **Skip blurb** to save just the time; closing the prompt also skips the blurb. Summaries appear in a wrapping Accomplishment column in all reports and are saved locally with history. Older sessions remain unchanged. Time spent writing the blurb does not count as focus or break time.
 - Automatic 5-minute breaks, or 15 minutes after every fourth completed focus session in the current app run. Start the next focus session manually to choose its task. Starting during a break skips the remaining break.
 - Daily, current-week, previous-week, and calendar-month reports with task totals and session history.
 - Configurable week boundary: right-click the tray icon → **Week starts on** → choose any day. Defaults to Monday and persists across restarts in `%LOCALAPPDATA%\DailyLogger\settings.json`. Changing it refreshes any open report and recalculates historical report boundaries without modifying recorded work. **Previous week** covers the seven days before the current week's start, including weekend work. This controls report coverage, not a scheduled delivery day; reports remain on demand.
@@ -35,4 +35,3 @@ Potential next steps: configurable durations and task reminders, idle/suspend ha
 ```powershell
 dotnet run --project tests/StoreChecks.csproj
 ```
-
