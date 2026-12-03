@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace DailyLogger;
 
 internal sealed record WorkSession(string Task, DateTimeOffset StartedAt, DateTimeOffset EndedAt,
-    double FocusSeconds, bool Completed);
+    double FocusSeconds, bool Completed, string? Accomplishment = null);
 
 internal sealed record ActiveSession(string? Task, DateTimeOffset StartedAt, double ElapsedSeconds,
     double DurationSeconds, bool IsBreak, int CompletedCount);
