@@ -19,6 +19,7 @@ internal sealed class TrayApplication : ApplicationContext
     private readonly ToolStripMenuItem pause = new("Pause") { Enabled = false };
     private readonly ToolStripMenuItem stop = new("Stop session") { Enabled = false };
     private string? task;
+    private string? accomplishment;
     private DateTimeOffset startedAt;
     private bool isBreak;
     private int completedCount;
@@ -151,11 +152,18 @@ internal sealed class TrayApplication : ApplicationContext
     {
         if (task is null) return true;
         elapsed.Stop();
+        var endedAt = DateTimeOffset.Now;
+        // Modal dialogs pump messages: suspend ticks so completion cannot re-enter.
+        timer.Stop();
         try
         {
-            store.Add(new WorkSession(task, startedAt, DateTimeOffset.Now,
-                Math.Min(TotalElapsed.TotalSeconds, duration.TotalSeconds), completed));
+            accomplishment = PromptAccomplishment(task, accomplishment);
+            store.Add(new WorkSession(task, startedAt, endedAt,
+                Math.Min(TotalElapsed.TotalSeconds, duration.TotalSeconds), completed, accomplishment));
             task = null;
+            accomplishment = null;
+            if (reportWindow is { IsDisposed: false } && openReportPeriod is not null)
+                ShowReport(openReportPeriod);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -164,6 +172,35 @@ internal sealed class TrayApplication : ApplicationContext
             UpdateControls();
             return false;
         }
+        finally { timer.Start(); }
+    }
+
+    private static string? PromptAccomplishment(string taskName, string? previous)
+    {
+        using var dialog = new Form
+        {
+            Text = "What did you accomplish?", ClientSize = new Size(500, 230),
+            StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false, MinimizeBox = false
+        };
+        var label = new Label
+        {
+            Text = $"{taskName}\r\nBrief accomplishment summary (optional):",
+            Left = 16, Top = 16, Width = 468, Height = 44, AutoEllipsis = true
+        };
+        var input = new TextBox
+        {
+            Left = 16, Top = 66, Width = 468, Height = 100, Multiline = true,
+            MaxLength = 1000, ScrollBars = ScrollBars.Vertical, Text = previous ?? ""
+        };
+        var save = new Button { Text = "Save session", Left = 268, Top = 186, Width = 110, DialogResult = DialogResult.OK };
+        var skip = new Button { Text = "Skip blurb", Left = 388, Top = 186, Width = 96, DialogResult = DialogResult.Cancel };
+        dialog.Controls.AddRange([label, input, save, skip]);
+        dialog.AcceptButton = save;
+        dialog.CancelButton = skip;
+        dialog.Shown += (_, _) => input.Focus();
+        return dialog.ShowDialog() == DialogResult.OK && !string.IsNullOrWhiteSpace(input.Text)
+            ? input.Text.Trim() : null;
     }
 
     private void StopSession()
@@ -274,6 +311,9 @@ internal sealed class TrayApplication : ApplicationContext
         {
             var timestamp = session.StartedAt.LocalDateTime.ToString(period == "Today" ? "t" : "g");
             text.AppendLine($"{timestamp} • {session.Task} • {session.FocusSeconds / 60:0.0} min • {(session.Completed ? "completed" : "partial")}");
+            if (!string.IsNullOrWhiteSpace(session.Accomplishment))
+                foreach (var line in session.Accomplishment.ReplaceLineEndings("\n").Split('\n'))
+                    text.AppendLine($"    {line}");
         }
         if (sessions.Count == 0) text.AppendLine("No work recorded for this period.");
         text.AppendLine($"\r\nSessions are grouped by their local start date. Weeks start {settings.WeekStartsOn}.");
