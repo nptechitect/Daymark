@@ -1,5 +1,5 @@
 using System.Diagnostics;
-using System.Text;
+
 
 namespace DailyLogger;
 
@@ -9,6 +9,7 @@ internal sealed class TrayApplication : ApplicationContext
     private readonly ReportSettings settings = new();
     private string? openReportPeriod;
     private readonly NotifyIcon tray;
+    private readonly Icon appIcon = AppTheme.LoadIcon();
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 500 };
     private readonly Stopwatch elapsed = new();
     private TimeSpan restoredElapsed;
@@ -28,7 +29,7 @@ internal sealed class TrayApplication : ApplicationContext
 
     public TrayApplication()
     {
-        var menu = new ContextMenuStrip();
+        var menu = new ContextMenuStrip { Font = new Font("Segoe UI", 10), Padding = new Padding(4), ShowImageMargin = false };
         menu.Items.AddRange([status, new ToolStripSeparator(), start, pause, stop, new ToolStripSeparator()]);
         var reports = new ToolStripMenuItem("Reports");
         foreach (var period in new[] { "Today", "This week", "Previous week", "This month" })
@@ -59,7 +60,7 @@ internal sealed class TrayApplication : ApplicationContext
         menu.Items.Add("Exit", null, (_, _) => ExitThread());
         tray = new NotifyIcon
         {
-            Icon = SystemIcons.Application, Text = "DailyLogger", ContextMenuStrip = menu, Visible = true
+            Icon = appIcon, Text = "DailyLogger", ContextMenuStrip = menu, Visible = true
         };
         start.Click += (_, _) => StartFocus();
         pause.Click += (_, _) => TogglePause();
@@ -89,22 +90,29 @@ internal sealed class TrayApplication : ApplicationContext
         if (task is not null) return;
         using var dialog = new Form
         {
-            Text = "What are you working on?", ClientSize = new Size(440, 140),
+            Text = "What are you working on?", ClientSize = new Size(500, 244),
             StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false, MinimizeBox = false
         };
-        var label = new Label { Text = "Task for the next 25 minutes:", Left = 16, Top = 16, AutoSize = true };
+        AppTheme.Apply(dialog);
+        var heading = AppTheme.Label("Make room for focused work", 20, true);
+        heading.Location = new Point(24, 20);
+        var label = AppTheme.Label("Choose a task. Give it your next 25 minutes.");
+        label.Location = new Point(24, 67);
         var input = new ComboBox
         {
-            Left = 16, Top = 44, Width = 408, MaxLength = 250, DropDownStyle = ComboBoxStyle.DropDown,
+            Left = 24, Top = 108, Width = 452, MaxLength = 250, DropDownStyle = ComboBoxStyle.DropDown,
             MaxDropDownItems = 10, AutoCompleteMode = AutoCompleteMode.SuggestAppend,
             AutoCompleteSource = AutoCompleteSource.ListItems
         };
         input.Items.AddRange(store.RecentTasks.Take(10).Cast<object>().ToArray());
-        var accept = new Button { Text = "Start focus", Left = 224, Top = 90, Width = 100, Enabled = false, DialogResult = DialogResult.OK };
-        var cancel = new Button { Text = "Cancel", Left = 334, Top = 90, Width = 90, DialogResult = DialogResult.Cancel };
+        var accept = new Button { Text = "Start focus", Left = 234, Top = 180, Width = 132, Enabled = false, DialogResult = DialogResult.OK };
+        var cancel = new Button { Text = "Cancel", Left = 378, Top = 180, Width = 98, DialogResult = DialogResult.Cancel };
         input.TextChanged += (_, _) => accept.Enabled = !string.IsNullOrWhiteSpace(input.Text);
-        dialog.Controls.AddRange([label, input, accept, cancel]);
+        AppTheme.StyleButton(accept, true);
+        AppTheme.StyleButton(cancel);
+        input.AccessibleName = "Focus task";
+        dialog.Controls.AddRange([heading, label, input, accept, cancel]);
         dialog.AcceptButton = accept;
         dialog.CancelButton = cancel;
         dialog.Shown += (_, _) => input.Focus();
@@ -195,6 +203,10 @@ internal sealed class TrayApplication : ApplicationContext
         };
         var save = new Button { Text = "Save session", Left = 268, Top = 186, Width = 110, DialogResult = DialogResult.OK };
         var skip = new Button { Text = "Skip blurb", Left = 388, Top = 186, Width = 96, DialogResult = DialogResult.Cancel };
+        AppTheme.Apply(dialog);
+        AppTheme.StyleButton(save, true);
+        AppTheme.StyleButton(skip);
+        input.AccessibleName = "Session accomplishment";
         dialog.Controls.AddRange([label, input, save, skip]);
         dialog.AcceptButton = save;
         dialog.CancelButton = skip;
@@ -301,24 +313,7 @@ internal sealed class TrayApplication : ApplicationContext
             _ => from.AddDays(1)
         };
         var sessions = store.Sessions.Where(s => s.StartedAt.LocalDateTime >= from && s.StartedAt.LocalDateTime < until).ToList();
-        var text = new StringBuilder($"{period} • {from:d} – {until.AddDays(-1):d}\r\n\r\n");
-        text.AppendLine($"Focused time: {sessions.Sum(s => s.FocusSeconds) / 60:0.0} minutes");
-        text.AppendLine($"Completed pomodoros: {sessions.Count(s => s.Completed)}\r\n");
-        foreach (var group in sessions.GroupBy(s => s.Task, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Sum(s => s.FocusSeconds)))
-            text.AppendLine($"{group.Key}: {group.Sum(s => s.FocusSeconds) / 60:0.0} min ({group.Count()} sessions)");
-        text.AppendLine("\r\nSESSION HISTORY\r\n");
-        foreach (var session in sessions.OrderByDescending(s => s.StartedAt))
-        {
-            var timestamp = session.StartedAt.LocalDateTime.ToString(period == "Today" ? "t" : "g");
-            text.AppendLine($"{timestamp} • {session.Task} • {session.FocusSeconds / 60:0.0} min • {(session.Completed ? "completed" : "partial")}");
-            if (!string.IsNullOrWhiteSpace(session.Accomplishment))
-                foreach (var line in session.Accomplishment.ReplaceLineEndings("\n").Split('\n'))
-                    text.AppendLine($"    {line}");
-        }
-        if (sessions.Count == 0) text.AppendLine("No work recorded for this period.");
-        text.AppendLine($"\r\nSessions are grouped by their local start date. Weeks start {settings.WeekStartsOn}.");
-        reportWindow = new Form { Text = $"DailyLogger — {period}", ClientSize = new Size(740, 520), StartPosition = FormStartPosition.CenterScreen };
-        reportWindow.Controls.Add(new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both, WordWrap = false, Text = text.ToString() });
+        reportWindow = new ReportForm(period, from, until, settings.WeekStartsOn, sessions, ShowReport);
         reportWindow.Show();
     }
 
@@ -329,7 +324,9 @@ internal sealed class TrayApplication : ApplicationContext
         timer.Stop();
         timer.Dispose();
         tray.Visible = false;
+        tray.ContextMenuStrip?.Dispose();
         tray.Dispose();
+        appIcon.Dispose();
         reportWindow?.Dispose();
         base.ExitThreadCore();
     }
