@@ -16,8 +16,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  validate:
-    name: Tests, coverage, and release build
+  tests:
+    name: Tests
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -29,16 +29,33 @@ jobs:
         run: |
           dotnet restore tests/StoreChecks.csproj
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet restore Daymark.csproj
-      - name: Tests and coverage gate (81% minimum)
+      - name: Run tests and collect coverage
         run: >-
           dotnet test tests/StoreChecks.csproj -c Release --no-restore
           --logger "trx;LogFileName=tests.trx" --results-directory artifacts/tests
           /p:TreatWarningsAsErrors=true /p:CollectCoverage=true
           /p:CoverletOutputFormat=cobertura /p:CoverletOutput=../artifacts/coverage/
-          /p:Threshold=81 /p:ThresholdType=line /p:ThresholdStat=total
-      - name: Coverage summary
+      - name: Upload test results and coverage
         if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-and-coverage
+          path: |
+            artifacts/tests/
+            artifacts/coverage/
+          if-no-files-found: error
+
+  coverage:
+    name: Coverage gate (81% minimum)
+    needs: tests
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-results-and-coverage
+          path: artifacts
+      - name: Coverage summary
         shell: pwsh
         run: |
           $report = 'artifacts/coverage/coverage.cobertura.xml'
@@ -50,8 +67,32 @@ jobs:
           "## Core coverage" >> $env:GITHUB_STEP_SUMMARY
           "Line: $($line.ToString('F2', $culture))% · Branch: $($branch.ToString('F2', $culture))% · Required line: 81%" >> $env:GITHUB_STEP_SUMMARY
           "Scope: Daymark.Core (calendar, authentication, persistence, settings, timeline). Windows Forms UI is build-validated, not coverage-tested." >> $env:GITHUB_STEP_SUMMARY
+          if ($line -lt 81) { throw "Core line coverage $line% is below the required 81%." }
+
+  build:
+    name: Release build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Restore application
+        run: dotnet restore Daymark.csproj
       - name: Release build with compiler and analyzer warnings as errors
         run: dotnet build Daymark.csproj -c Release --no-restore /p:TreatWarningsAsErrors=true
+
+  publish:
+    name: Windows publish
+    needs: [tests, coverage, build]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
       - name: Validate self-contained Windows release
         run: >-
           dotnet publish Daymark.csproj -c Release -r win-x64 --self-contained true
@@ -60,18 +101,31 @@ jobs:
         run: |
           if (!(Test-Path artifacts/publish/Daymark.exe)) { throw 'Release executable missing.' }
           if (!(Test-Path artifacts/publish/Daymark.Core.dll)) { throw 'Core assembly missing.' }
-      - name: Upload test results and coverage
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-results-and-coverage
-          path: |
-            artifacts/tests/
-            artifacts/coverage/
-          if-no-files-found: error
       - name: Upload validated Windows build
         uses: actions/upload-artifact@v4
         with:
           name: Daymark-win-x64
           path: artifacts/publish/
           if-no-files-found: error
+
+  validate:
+    # Keep this name stable: dev/main branch protection requires this check.
+    name: Tests, coverage, and release build
+    if: always()
+    needs: [tests, coverage, build, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every validation job to succeed
+        env:
+          JOB_RESULTS: ${{ toJSON(needs) }}
+        shell: pwsh
+        run: |
+          $jobs = $env:JOB_RESULTS | ConvertFrom-Json -AsHashtable
+          foreach ($job in $jobs.GetEnumerator()) {
+            "$($job.Key): $($job.Value.result)" >> $env:GITHUB_STEP_SUMMARY
+            if ($job.Value.result -ne 'success') {
+              Write-Error "Required job '$($job.Key)' did not succeed: $($job.Value.result)"
+              exit 1
+            }
+          }

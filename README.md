@@ -103,6 +103,13 @@ Cobertura line/branch coverage, and the validated Windows build are downloadable
 artifacts. The run summary displays coverage. Builds are not automatically installed or
 published as GitHub Releases.
 
+The workflow exposes separate **Tests**, **Coverage gate (81% minimum)**,
+**Release build**, and **Windows publish** jobs. Tests and build run in parallel;
+coverage consumes the test artifact, and publish waits for all three validations.
+The final **Tests, coverage, and release build** required check runs even after
+failures and fails if any dependency failed, was cancelled, or was skipped.
+This keeps branch protection stable while showing the source of a failure separately.
+
 ### Required GitHub merge protection
 
 Both dev and main should require the following protection (configured in GitHub,
