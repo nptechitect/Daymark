@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationIcon>Assets/App.ico</ApplicationIcon>
+    <AssemblyName>Daymark</AssemblyName>
+    <RootNamespace>Daymark</RootNamespace>
+    <Title>Daymark</Title>
+    <Product>Daymark</Product>
+    <Description>Track focused work, meetings, and daily accomplishments.</Description>
+    <Microsoft365ClientId Condition="'$(Microsoft365ClientId)' == ''">8e2194aa-1ecd-4e68-88ae-4def197733a6</Microsoft365ClientId>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Identity.Client" Version="4.93.0" />
+    <PackageReference Include="Microsoft.Identity.Client.Extensions.Msal" Version="4.92.0" />
+    <Compile Remove="tests/**/*.cs" />
+    <EmbeddedResource Include="Assets/App.ico" LogicalName="Daymark.App.ico" />
+    <AssemblyMetadata Include="Microsoft365ClientId" Value="$(Microsoft365ClientId)" />
+  </ItemGroup>
+</Project>

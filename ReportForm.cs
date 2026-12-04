@@ -1,13 +1,13 @@
-namespace DailyLogger;
+namespace Daymark;
 
 internal sealed class ReportForm : Form
 {
     public ReportForm(string period, DateTime from, DateTime until, DayOfWeek weekStart,
-        IReadOnlyList<WorkSession> sessions, Action<string> selectPeriod)
+        IReadOnlyList<WorkSession> sessions, Action<string> selectPeriod, ActiveSession? active = null)
     {
-        Text = $"DailyLogger — {period}";
-        ClientSize = new Size(900, 680);
-        MinimumSize = new Size(720, 560);
+        Text = $"Daymark — {period}";
+        ClientSize = new Size(1080, 740);
+        MinimumSize = new Size(900, 600);
         StartPosition = FormStartPosition.CenterScreen;
         AppTheme.Apply(this);
         var layout = new TableLayoutPanel
@@ -33,28 +33,55 @@ internal sealed class ReportForm : Form
         layout.Controls.Add(AppTheme.Label($"{period}  ·  {from:MMM d, yyyy} – {until.AddDays(-1):MMM d, yyyy}"), 0, 1);
         var cards = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1 };
         for (var i = 0; i < 3; i++) cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
-        cards.Controls.Add(Card($"{sessions.Sum(s => s.FocusSeconds) / 60:0.#} min", "Focused time"));
-        cards.Controls.Add(Card(sessions.Count(s => s.Completed).ToString(), "Completed sessions"));
+        cards.Controls.Add(Card($"{sessions.Sum(s => s.FocusSeconds) / 60:0.#} min", "Tracked time"));
+        cards.Controls.Add(Card(sessions.Count(s => s.Completed && s.MeetingId is null).ToString(), "Completed pomodoros"));
         cards.Controls.Add(Card(sessions.Select(s => s.Task).Distinct(StringComparer.OrdinalIgnoreCase).Count().ToString(), "Tasks worked on"));
         layout.Controls.Add(cards, 0, 2);
         layout.Controls.Add(AppTheme.Label(sessions.Count == 0 ? "No work recorded yet — start a focus session from the tray." : "TIME BY TASK", 10, true), 0, 3);
-        var totals = Grid("Task", "Focused minutes", "Sessions");
+        var totals = Grid("Task", "Tracked minutes", "Sessions");
         foreach (var group in sessions.GroupBy(s => s.Task, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Sum(s => s.FocusSeconds)))
             totals.Rows.Add(group.Key, $"{group.Sum(s => s.FocusSeconds) / 60:0.#}", group.Count());
         layout.Controls.Add(totals, 0, 4);
-        var history = Grid("Session history", "Task", "Minutes", "Result", "Accomplishment");
-        history.Columns[0].FillWeight = 90;
-        history.Columns[1].FillWeight = 110;
-        history.Columns[2].FillWeight = 55;
-        history.Columns[3].FillWeight = 75;
-        history.Columns[4].FillWeight = 240;
-        history.Columns[4].DefaultCellStyle.Alignment = DataGridViewContentAlignment.TopLeft;
+        var entries = SessionTimeline.Build(sessions, active)
+            .Where(e => e.Session.StartedAt.LocalDateTime >= from && e.Session.StartedAt.LocalDateTime < until).ToList();
+        var sessionNumbers = entries.GroupBy(e => e.Session).ToDictionary(g => g.Key, g => g.First().SessionNumber);
+        var history = Grid("Session", "Started", "Task", "Minutes", "Result", "Accomplishment");
+        history.Columns[0].FillWeight = 65;
+        history.Columns[1].FillWeight = 90;
+        history.Columns[2].FillWeight = 110;
+        history.Columns[3].FillWeight = 55;
+        history.Columns[4].FillWeight = 75;
+        history.Columns[5].FillWeight = 240;
+        history.Columns[5].DefaultCellStyle.Alignment = DataGridViewContentAlignment.TopLeft;
         foreach (var session in sessions.OrderByDescending(s => s.StartedAt))
-            history.Rows.Add(session.StartedAt.LocalDateTime.ToString(period == "Today" ? "t" : "g"), session.Task,
-                $"{session.FocusSeconds / 60:0.#}", session.Completed ? "Completed" : "Partial",
+            history.Rows.Add(sessionNumbers.TryGetValue(session, out var number)
+                    ? $"{(session.MeetingId is null ? "Focus" : "Meeting")} {number}" : "—",
+                session.StartedAt.LocalDateTime.ToString(period == "Today" ? "t" : "g"), session.Task,
+                $"{session.FocusSeconds / 60:0.#}", session.MeetingId is not null ? "Meeting" : session.Completed ? "Completed" : "Partial",
                 string.IsNullOrWhiteSpace(session.Accomplishment) ? "—" : session.Accomplishment);
-        layout.Controls.Add(history, 0, 5);
-        layout.Controls.Add(AppTheme.Label($"Grouped by local start date  ·  Weeks start {weekStart}"), 0, 6);
+        var views = new TabControl { Dock = DockStyle.Fill, AccessibleName = "Report detail view" };
+        var timelineTab = new TabPage("Timeline") { BackColor = AppTheme.Background };
+        var sessionsTab = new TabPage("Sessions") { BackColor = AppTheme.Background };
+        var timeline = Grid("Start", "End", "Task", "Minutes", "Session / part", "Segment ended");
+        foreach (var entry in entries)
+        {
+            var segment = entry.Segment;
+            var format = period == "Today" ? "HH:mm:ss" : "MMM d HH:mm:ss";
+            var row = timeline.Rows[timeline.Rows.Add(
+                segment.StartedAt?.LocalDateTime.ToString(format) ?? "Unknown",
+                segment.EndedAt?.LocalDateTime.ToString(format) ?? "Unknown",
+                entry.Session.Task, $"{segment.Seconds / 60:0.#}",
+                $"{(entry.Session.MeetingId is null ? "Focus" : "Meeting")} {entry.SessionNumber} · {entry.SegmentNumber}/{entry.SegmentCount}",
+                segment.EndReason)];
+            foreach (DataGridViewCell cell in row.Cells)
+                cell.ToolTipText = $"{(entry.IsActive ? "In progress" : entry.Session.Completed ? "Completed" : "Stopped")} session · {entry.Session.FocusSeconds / 60:0.#} min total. " +
+                    "Parts with the same session number belong to one session. Accomplishments appear once in the Sessions tab.";
+        }
+        timelineTab.Controls.Add(timeline);
+        sessionsTab.Controls.Add(history);
+        views.TabPages.AddRange([timelineTab, sessionsTab]);
+        layout.Controls.Add(views, 0, 5);
+        layout.Controls.Add(AppTheme.Label($"Totals: finished sessions · Timeline: includes active work · Weeks start {weekStart}"), 0, 6);
         Controls.Add(layout);
     }
 
