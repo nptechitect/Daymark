@@ -4,13 +4,13 @@ namespace Daymark;
 
 internal sealed class ReportSettings
 {
-    private readonly string path = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DailyLogger", "settings.json");
+    private readonly string path;
     public DayOfWeek WeekStartsOn { get; private set; } = DayOfWeek.Monday;
     public string? LoadError { get; private set; }
 
-    public ReportSettings()
+    public ReportSettings(string? storagePath = null)
     {
+        path = storagePath ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DailyLogger", "settings.json");
         try
         {
             if (!File.Exists(path)) return;

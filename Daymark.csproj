@@ -16,7 +16,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Identity.Client" Version="4.93.0" />
     <PackageReference Include="Microsoft.Identity.Client.Extensions.Msal" Version="4.92.0" />
-    <Compile Remove="tests/**/*.cs" />
+    <Compile Remove="tests/**/*.cs;core/**/*.cs;WorkStore.cs;CalendarMeeting.cs;SessionDisplay.cs;SessionSegments.cs;Microsoft365Registration.cs;OutlookCalendar.cs;ReportSettings.cs" />
+    <ProjectReference Include="core/Daymark.Core.csproj" />
     <EmbeddedResource Include="Assets/App.ico" LogicalName="Daymark.App.ico" />
     <AssemblyMetadata Include="Microsoft365ClientId" Value="$(Microsoft365ClientId)" />
   </ItemGroup>

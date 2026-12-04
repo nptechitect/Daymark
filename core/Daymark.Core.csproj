@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Microsoft365ClientId Condition="'$(Microsoft365ClientId)' == ''">8e2194aa-1ecd-4e68-88ae-4def197733a6</Microsoft365ClientId>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Identity.Client" Version="4.93.0" />
+    <PackageReference Include="Microsoft.Identity.Client.Extensions.Msal" Version="4.92.0" />
+    <InternalsVisibleTo Include="Daymark" />
+    <InternalsVisibleTo Include="StoreChecks" />
+    <AssemblyMetadata Include="Microsoft365ClientId" Value="$(Microsoft365ClientId)" />
+    <Compile Include="../WorkStore.cs" Link="WorkStore.cs" />
+    <Compile Include="../CalendarMeeting.cs" Link="CalendarMeeting.cs" />
+    <Compile Include="../SessionDisplay.cs" Link="SessionDisplay.cs" />
+    <Compile Include="../SessionSegments.cs" Link="SessionSegments.cs" />
+    <Compile Include="../Microsoft365Registration.cs" Link="Microsoft365Registration.cs" />
+    <Compile Include="../OutlookCalendar.cs" Link="OutlookCalendar.cs" />
+    <Compile Include="../ReportSettings.cs" Link="ReportSettings.cs" />
+  </ItemGroup>
+</Project>
