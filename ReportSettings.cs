@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace DailyLogger;
+namespace Daymark;
 
 internal sealed class ReportSettings
 {

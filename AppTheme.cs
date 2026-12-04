@@ -1,4 +1,4 @@
-namespace DailyLogger;
+namespace Daymark;
 
 internal static class AppTheme
 {
@@ -9,7 +9,7 @@ internal static class AppTheme
 
     public static Icon LoadIcon()
     {
-        using var stream = typeof(AppTheme).Assembly.GetManifestResourceStream("DailyLogger.App.ico")!;
+        using var stream = typeof(AppTheme).Assembly.GetManifestResourceStream("Daymark.App.ico")!;
         return new Icon(stream, SystemInformation.SmallIconSize);
     }
 

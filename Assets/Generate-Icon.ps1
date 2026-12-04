@@ -1,7 +1,7 @@
-# Rebuild the vector-drawn, multi-resolution Windows icon. No external tools required.
+# Rebuild the Windows icon and 215px Microsoft Entra upload logo. No external tools required.
 Add-Type -AssemblyName System.Drawing
 $frames = @()
-foreach ($size in @(16, 20, 24, 32, 48, 64, 128, 256)) {
+foreach ($size in @(16, 20, 24, 32, 48, 64, 128, 215, 256)) {
     $bitmap = [System.Drawing.Bitmap]::new($size, $size)
     $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
     $graphics.SmoothingMode = 'AntiAlias'
@@ -19,7 +19,11 @@ foreach ($size in @(16, 20, 24, 32, 48, 64, 128, 256)) {
         [System.Drawing.PointF]::new(41,37)))
     $memory = [System.IO.MemoryStream]::new()
     $bitmap.Save($memory, [System.Drawing.Imaging.ImageFormat]::Png)
-    $frames += ,@($size, $memory.ToArray())
+    if ($size -eq 215) {
+        [System.IO.File]::WriteAllBytes((Join-Path $PSScriptRoot 'Daymark-Entra-Logo.png'), $memory.ToArray())
+    } else {
+        $frames += ,@($size, $memory.ToArray())
+    }
     $memory.Dispose()
     $pen.Dispose()
     $brush.Dispose()
