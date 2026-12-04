@@ -79,8 +79,72 @@ Segment boundaries are recorded from this version onward, including across inter
 
 Potential next steps: configurable durations and task reminders, idle/suspend handling, SQLite storage, CSV export, startup registration, and an installer.
 
-## Persistence checks
+## Automated testing and PR validation
 
 ```powershell
-dotnet run --project tests/StoreChecks.csproj
+dotnet test tests/StoreChecks.csproj -c Release /p:CollectCoverage=true /p:CoverletOutputFormat=cobertura /p:CoverletOutput=../artifacts/coverage/ /p:Threshold=81 /p:ThresholdType=line /p:ThresholdStat=total
 ```
+
+The xUnit suite includes the existing persistence/recovery regression checks and mocked
+Microsoft 365 HTTP/authentication tests. No real account, credentials, browser sign-in,
+or live calendar calls are required. Protected-cache tests run on Windows with temporary
+fake account data; they do not touch the user's sign-in cache.
+
+Coverage measures the production **Daymark.Core** assembly shared by the app and tests:
+calendar parsing, Graph transport, MSAL authentication, registration, storage, settings,
+session display and timeline logic. No core files are excluded from measurement.
+Windows Forms orchestration and UI are outside this metric and still need manual smoke
+testing (sign-in, meeting interruption/resume, tray controls, reports) before release.
+
+[PR validation](.github/workflows/ci.yml) runs on PRs targeting dev or main, pushes to either branch, merge queues, and manual
+dispatch. It requires passing tests and at least **81% line coverage**, treats build
+warnings as errors, and validates a self-contained win-x64 publish. TRX results,
+Cobertura line/branch coverage, and the validated Windows build are downloadable Actions
+artifacts. The run summary displays coverage. Builds are not automatically installed or
+published as GitHub Releases.
+
+### Required GitHub merge protection
+
+Both dev and main should require the following protection (configured in GitHub,
+not by the workflow file):
+
+1. Require a pull request before merging.
+2. Require status check **Tests, coverage, and release build** from GitHub Actions.
+3. Require branches to be up to date (or use a merge queue).
+4. Block force pushes/deletions and prevent bypass if all merges must satisfy the gate.
+
+Workflow files alone cannot prevent merges; this repository setting must be enabled.
+Keep the required job name stable. Do not use path filters that could skip a required
+check. Raising the coverage floor requires changing the workflow and local command.
+
+## Branching and release strategy
+
+The integration flow is **feature branch → dev → main → version tag**.
+
+- Start feature/fix branches from dev and open PRs targeting dev. The required
+  **Tests, coverage, and release build** check runs the suite, enforces 81% core line
+  coverage, and builds the Windows artifact. Do not push feature work directly to dev.
+- Keep main protected and release-ready. Promote a tested dev snapshot with a PR
+  from dev to main. For now the same automated gate runs again on that PR;
+  review the cumulative changes and manually smoke-test Windows sign-in, recovery,
+  meeting interruption/resume, tray controls, and reports before merging.
+- Use merge commits for dev → main promotions so dev remains a common ancestor;
+  avoid squash-merging repeated promotions. Merge main back into dev after hotfixes.
+- Recommended release policy: create immutable annotated semantic-version tags
+  such as v0.1.0 on approved main commits. A tag identifies the exact release;
+  main itself is not a version. Do not tag dev builds as production releases.
+- Release branches are unnecessary initially. Introduce release/x.y only when
+  maintaining multiple supported versions or stabilizing a release while dev
+  continues moving. Hotfixes branch from main and return through a PR to main,
+  then merge back into dev.
+
+Release automation is deliberately not enabled yet. The next stage should validate
+tag format and main ancestry, rerun validation for the tagged commit, stamp the
+version into the binary, package the build with checksums, and prepare a draft GitHub
+Release. Signing and an approval-protected publishing environment can be added when
+distribution requirements are decided. Tags alone must never bypass validation.
+
+Bootstrap: create dev from the current main, put this CI/testing work on a feature
+branch, and merge its PR into dev first. Branch protection may show the required
+check as pending until that first PR introduces and runs the workflow. No direct
+push to main is needed to bootstrap.

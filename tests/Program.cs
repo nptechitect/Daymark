@@ -1,6 +1,11 @@
 using Daymark;
 using System.Text.Json;
 
+public sealed class RegressionChecks
+{
+[Xunit.Fact]
+public async Task ExistingPersistenceAndAuthenticationChecks()
+{
 var directory = Path.Combine(Path.GetTempPath(), "DaymarkChecks-" + Guid.NewGuid());
 Directory.CreateDirectory(directory);
 var path = Path.Combine(directory, "sessions.json");
@@ -229,6 +234,9 @@ if (OperatingSystem.IsWindows())
     }
 }
 Console.WriteLine("All persistence, sign-in, and protected-cache checks passed.");
+
+}
+}
 
 sealed class SignInHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
 {

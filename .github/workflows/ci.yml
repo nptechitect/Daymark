@@ -1,0 +1,77 @@
+name: PR validation
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Tests, coverage, and release build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Restore
+        run: |
+          dotnet restore tests/StoreChecks.csproj
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet restore Daymark.csproj
+      - name: Tests and coverage gate (81% minimum)
+        run: >-
+          dotnet test tests/StoreChecks.csproj -c Release --no-restore
+          --logger "trx;LogFileName=tests.trx" --results-directory artifacts/tests
+          /p:TreatWarningsAsErrors=true /p:CollectCoverage=true
+          /p:CoverletOutputFormat=cobertura /p:CoverletOutput=../artifacts/coverage/
+          /p:Threshold=81 /p:ThresholdType=line /p:ThresholdStat=total
+      - name: Coverage summary
+        if: always()
+        shell: pwsh
+        run: |
+          $report = 'artifacts/coverage/coverage.cobertura.xml'
+          if (!(Test-Path $report)) { throw 'Coverage report missing.' }
+          [xml]$coverage = Get-Content $report -Raw
+          $culture = [Globalization.CultureInfo]::InvariantCulture
+          $line = [double]::Parse($coverage.coverage.'line-rate', $culture) * 100
+          $branch = [double]::Parse($coverage.coverage.'branch-rate', $culture) * 100
+          "## Core coverage" >> $env:GITHUB_STEP_SUMMARY
+          "Line: $($line.ToString('F2', $culture))% · Branch: $($branch.ToString('F2', $culture))% · Required line: 81%" >> $env:GITHUB_STEP_SUMMARY
+          "Scope: Daymark.Core (calendar, authentication, persistence, settings, timeline). Windows Forms UI is build-validated, not coverage-tested." >> $env:GITHUB_STEP_SUMMARY
+      - name: Release build with compiler and analyzer warnings as errors
+        run: dotnet build Daymark.csproj -c Release --no-restore /p:TreatWarningsAsErrors=true
+      - name: Validate self-contained Windows release
+        run: >-
+          dotnet publish Daymark.csproj -c Release -r win-x64 --self-contained true
+          /p:TreatWarningsAsErrors=true -o artifacts/publish
+      - name: Verify release files
+        run: |
+          if (!(Test-Path artifacts/publish/Daymark.exe)) { throw 'Release executable missing.' }
+          if (!(Test-Path artifacts/publish/Daymark.Core.dll)) { throw 'Core assembly missing.' }
+      - name: Upload test results and coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-and-coverage
+          path: |
+            artifacts/tests/
+            artifacts/coverage/
+          if-no-files-found: error
+      - name: Upload validated Windows build
+        uses: actions/upload-artifact@v4
+        with:
+          name: Daymark-win-x64
+          path: artifacts/publish/
+          if-no-files-found: error
